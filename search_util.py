@@ -161,8 +161,14 @@ class ConfigManager:
 
 
 def conver_dict_to_runtime_config(data: dict, manager: ConfigManager) -> RuntimeConfig:
+    config_data = dict(data)
+    if 'afratio' in config_data:
+        parts = config_data['afratio'].split(':')
+        config_data['ffn_worldsize'] = int(parts[0])
+        config_data['attention_worldsize'] = int(parts[1])
+
     valid_keys = {field.name for field in RunnerArgs.__dataclass_fields__.values()}
-    filtered_data = {k: v for k, v in data.items() if k in valid_keys}
+    filtered_data = {k: v for k, v in config_data.items() if k in valid_keys}
 
     rt_args = RunnerArgs(**filtered_data)
     rt_config = RuntimeConfig(rt_args)
@@ -203,7 +209,13 @@ def run_task_wrapper(graph, config: Dict, manager: ConfigManager):
         del summary_res["is_success"]
         del summary_res["is_oom"]
 
-        result = {**config, **summary_res}
+        result_config = dict(config)
+        if 'afratio' in result_config:
+            parts = result_config['afratio'].split(':')
+            result_config['ffn_worldsize'] = int(parts[0])
+            result_config['attention_worldsize'] = int(parts[1])
+
+        result = {**result_config, **summary_res}
 
         if not is_success:
             manager.update_black_list(config, result)
@@ -273,7 +285,8 @@ def get_graph(param_grid: Dict):
 def format_search_results(df, manager):
     df = df.sort_values("TPS", ascending=False).round(2)
     config_cols = ['device_type', 'model_id', 'output_len', 'input_len', 'batch_size',
-                   'world_size', 'tp_size', 'dp_size', 'pp_size', 'ep_size', 'num_mtp_tokens']
+                   'world_size', 'tp_size', 'dp_size', 'pp_size', 'ep_size', 'num_mtp_tokens',
+                   'ffn_worldsize', 'attention_worldsize', 'afratio']
     metric_cols = ['TTFT', 'TPOT', 'TPS', 'compute_ratio', 'memory_ratio', 'comm_ratio', 'total']
 
     cols_order = config_cols + metric_cols
@@ -515,6 +528,13 @@ def parse_batch_size(value):
     return [int(x.strip()) for x in value.split(',')]
 
 
+def parse_afratio(value):
+    if not value:
+        return []
+    items = value.replace(';', ',').split(',')
+    return [item.strip() for item in items if item.strip()]
+
+
 def parse_quant_method(key, value):
     """解析量化方法枚举参数"""
 
@@ -563,6 +583,7 @@ def build_param_grid_from_args(args):
     param_grid['disagg'] = args.disagg
     param_grid['num_mtp_tokens'] = [int(x) for x in parse_list_arg(args.num_mtp_tokens)]
     param_grid['mtp_accept_ratio'] = [float(x) for x in parse_list_arg(args.mtp_accept_ratio)]
+    param_grid['afratio'] = parse_afratio(args.afratio)
 
     # 量化相关参数
     if args.linear_quant:
@@ -635,6 +656,8 @@ def main():
     parser.add_argument('--disagg', type=str, default='decode', help='任务类型，如: decode')
     parser.add_argument('--num-mtp-tokens', type=str, default='2', help='MTP token数量列表，逗号分隔')
     parser.add_argument('--mtp-accept-ratio', type=str, default='0.75', help='MTP接受率列表，逗号分隔')
+    parser.add_argument('--afratio', type=str, default='1:1',
+                        help='afratio列表，格式: ffn_ws:attn_ws，逗号或分号分隔，如 4:16,8:16;16:16')
 
     # ========== 量化相关参数 ==========
     parser.add_argument('--linear-quant', type=str, default='W8A8_FP8', help='线性量化方法，如: W8A8_FP8')
@@ -663,7 +686,7 @@ def main():
         model_id="deepseek-ai/DeepSeek-V4-Pro",
         output_len=1024,
         input_len="3584,8192",
-        batch_size=parse_batch_size("auto"),    # 必须调用转换器！
+        batch_size=parse_batch_size("16"),
         max_batch_size=64,
         world_size="16",
         tp_size="4,8",
@@ -675,6 +698,7 @@ def main():
         disagg="decode",
         num_mtp_tokens="2",
         mtp_accept_ratio="0.75",
+        afratio="4:16,8:16;16:16"
 
         # 量化参数
         linear_quant="W8A8_FP8",
