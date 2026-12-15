@@ -1,0 +1,4 @@
+interface:
+  display_name: "SGLang 昇腾推理性能调优"
+  short_description: "分析昇腾推理吞吐、时延和多卡空泡，用可复现的对照实验定位瓶颈"
+  default_prompt: "用 $sglang-ascend-perf 核对我的 SGLang 跑分和 profiling，给出瓶颈证据及下一轮对照实验。"
